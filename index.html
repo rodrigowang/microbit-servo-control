@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Controle Servo (micro:bit + WuKong)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 680px; margin: 40px auto; padding: 0 16px; }
+    h1 { margin-bottom: 0.25rem; }
+    .status { margin: 0.5rem 0 1rem; font-size: 0.95rem; }
+    button { font-size: 1.1rem; padding: 12px 16px; border-radius: 12px; border: 1px solid #ccc; cursor: pointer; margin-right: 8px; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .row { margin: 12px 0; }
+  </style>
+</head>
+<body>
+  <h1>Controle do Servo</h1>
+  <p class="status" id="status">Não conectado.</p>
+
+  <div class="row">
+    <button id="connect">Conectar ao micro:bit</button>
+    <button id="disconnect" disabled>Desconectar</button>
+  </div>
+
+  <div class="row">
+    <button id="open" disabled>Abrir</button>
+    <button id="close" disabled>Fechar</button>
+  </div>
+
+  <script>
+    // UUIDs do serviço UART (Nordic) do micro:bit
+    const UART_SERVICE   = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+    const UART_RX_CHAR   = '6e400002-b5a3-f393-e0a9-e50e24dcca9e'; // escrever (web -> micro:bit)
+    // const UART_TX_CHAR = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'; // ler (micro:bit -> web) [não precisamos aqui]
+
+    let device, server, uartService, rxChar;
+    const enc = new TextEncoder();
+
+    const $ = (id) => document.getElementById(id);
+    const setStatus = (t) => { $('status').textContent = t; };
+
+    function setUIConnected(connected) {
+      $('disconnect').disabled = !connected;
+      $('open').disabled = !connected;
+      $('close').disabled = !connected;
+      $('connect').disabled = connected;
+    }
+
+    async function connect() {
+      try {
+        setStatus('Selecionando dispositivo…');
+        device = await navigator.bluetooth.requestDevice({
+          filters: [
+            { services: [UART_SERVICE] },
+            // Alternativa (caso o nome do seu micro:bit apareça diferente, remova essa linha)
+            { namePrefix: 'BBC micro:bit' }
+          ],
+          optionalServices: [UART_SERVICE]
+        });
+
+        device.addEventListener('gattserverdisconnected', onDisconnected);
+
+        setStatus('Conectando…');
+        server = await device.gatt.connect();
+
+        setStatus('Obtendo serviço UART…');
+        uartService = await server.getPrimaryService(UART_SERVICE);
+
+        setStatus('Abrindo característica RX…');
+        rxChar = await uartService.getCharacteristic(UART_RX_CHAR);
+
+        setUIConnected(true);
+        setStatus('Conectado ✔️');
+      } catch (err) {
+        console.error(err);
+        setStatus('Falha na conexão: ' + err);
+        setUIConnected(false);
+      }
+    }
+
+    async function disconnect() {
+      try {
+        if (device && device.gatt.connected) device.gatt.disconnect();
+      } catch (_) {}
+      setUIConnected(false);
+      setStatus('Não conectado.');
+    }
+
+    function onDisconnected() {
+      setUIConnected(false);
+      setStatus('Desconectado.');
+    }
+
+    async function sendCommand(text) {
+      if (!rxChar) {
+        setStatus('Não conectado ao serviço UART.');
+        return;
+      }
+      try {
+        // acrescenta \n para o micro:bit ler até o delimitador de nova linha
+        const data = enc.encode(text + '\n');
+        await rxChar.writeValue(data);
+        setStatus('Enviado: ' + text);
+      } catch (err) {
+        console.error(err);
+        setStatus('Falha ao enviar: ' + err);
+      }
+    }
+
+    $('connect').addEventListener('click', connect);
+    $('disconnect').addEventListener('click', disconnect);
+    $('open').addEventListener('click', () => sendCommand('OPEN'));
+    $('close').addEventListener('click', () => sendCommand('CLOSE'));
+  </script>
+</body>
+</html>
+
